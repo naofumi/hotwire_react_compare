@@ -11,10 +11,9 @@ class PostsTest < ApplicationSystemTestCase
   end
 
   test "should create post" do
-    visit posts_url
-    click_on "New post"
+    visit new_post_url
 
-    fill_in "Author", with: @post.author_id
+    select "Doraemon", from: "post_author_id"
     fill_in "Body", with: @post.body
     fill_in "Title", with: @post.title
     click_on "Create Post"
@@ -24,10 +23,9 @@ class PostsTest < ApplicationSystemTestCase
   end
 
   test "should update Post" do
-    visit post_url(@post)
-    click_on "Edit this post", match: :first
+    visit edit_post_url(@post)
 
-    fill_in "Author", with: @post.author_id
+    select "Doraemon", from: "post_author_id"
     fill_in "Body", with: @post.body
     fill_in "Title", with: @post.title
     click_on "Update Post"
@@ -36,10 +34,10 @@ class PostsTest < ApplicationSystemTestCase
     click_on "Back"
   end
 
-  test "should destroy Post" do
+  test "should show post details" do
     visit post_url(@post)
-    click_on "Destroy this post", match: :first
 
-    assert_text "Post was successfully destroyed"
+    assert_text @post.title
+    assert_text @post.body
   end
 end

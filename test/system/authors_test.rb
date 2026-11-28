@@ -2,7 +2,7 @@ require "application_system_test_case"
 
 class AuthorsTest < ApplicationSystemTestCase
   setup do
-    @author = authors(:one)
+    @author = authors(:doraemon)
   end
 
   test "visiting the index" do
@@ -11,31 +11,30 @@ class AuthorsTest < ApplicationSystemTestCase
   end
 
   test "should create author" do
-    visit authors_url
-    click_on "New author"
+    visit new_author_url
 
     fill_in "Email", with: @author.email
     fill_in "Name", with: @author.name
     click_on "Create Author"
 
     assert_text "Author was successfully created"
-    click_on "Back"
+    click_on "Back to authors"
   end
 
   test "should update Author" do
-    visit author_url(@author)
-    click_on "Edit this author", match: :first
+    visit edit_author_url(@author)
 
     fill_in "Email", with: @author.email
     fill_in "Name", with: @author.name
     click_on "Update Author"
 
     assert_text "Author was successfully updated"
-    click_on "Back"
+    click_on "Back to authors"
   end
 
   test "should destroy Author" do
-    visit author_url(@author)
+    author = Author.create!(name: "Standalone author", email: "standalone@example.com")
+    visit author_url(author)
     click_on "Destroy this author", match: :first
 
     assert_text "Author was successfully destroyed"
