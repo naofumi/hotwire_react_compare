@@ -2,7 +2,7 @@ require "test_helper"
 
 class AuthorsControllerTest < ActionDispatch::IntegrationTest
   setup do
-    @author = authors(:one)
+    @author = authors(:doraemon)
   end
 
   test "should get index" do
@@ -39,8 +39,10 @@ class AuthorsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "should destroy author" do
+    author = Author.create!(name: "Standalone author", email: "standalone@example.com")
+
     assert_difference("Author.count", -1) do
-      delete author_url(@author)
+      delete author_url(author)
     end
 
     assert_redirected_to authors_url
