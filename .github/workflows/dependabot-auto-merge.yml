@@ -1,21 +1,139 @@
 name: Dependabot auto-merge
 
+# Merge Dependabot pull requests, including majors, once required CI is green.
+# The "main CI checks" ruleset requires scan_ruby, lint, and test, and does
+# not require the branch to be up to date. Allow auto-merge is on, so
+# `gh pr merge --auto` waits for those checks.
+#
+# When the pull request is already mergeable, enabling auto-merge fails with
+# "Pull request is in clean status". Merge it immediately in that case.
+# One pull request failing does not stop the rest.
+#
+# Runs on pull_request (not pull_request_target). A push to main and
+# workflow_dispatch re-arm any Dependabot pull requests still open. This
+# workflow does not update or rebase those branches.
+
 on:
-  pull_request_target:
-    branches: [ main ]
-    types: [ opened, reopened, synchronize, ready_for_review ]
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: write
   pull-requests: write
 
 jobs:
-  enable-auto-merge:
-    if: github.actor == 'dependabot[bot]'
+  dependabot:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.pull_request.user.login == 'dependabot[bot]' &&
+       github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
+    concurrency:
+      group: dependabot-auto-merge
+      cancel-in-progress: false
     steps:
-      - name: Enable auto-merge after required checks pass
+      - name: Merge green Dependabot pull requests
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_URL: ${{ github.event.pull_request.html_url }}
-        run: gh pr merge --auto --squash "$PR_URL"
+          REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -uo pipefail
+
+          # Squash is allowed and is the method this repo already uses.
+          arm() {
+            local number="$1"
+            local output method state status
+
+            if output=$(gh pr merge "$number" --repo "$REPO" --auto --squash 2>&1); then
+              printf '%s\n' "$output"
+              echo "#$number: auto-merge armed or merged"
+              return 0
+            fi
+            printf '%s\n' "$output" >&2
+
+            if printf '%s\n' "$output" | grep -Eqi 'in clean status|already mergeable'; then
+              echo "#$number is already mergeable; merging now"
+              if output=$(gh pr merge "$number" --repo "$REPO" --squash 2>&1); then
+                printf '%s\n' "$output"
+                return 0
+              fi
+              printf '%s\n' "$output" >&2
+            fi
+
+            if ! IFS=$'\t' read -r method state status < <(
+              gh pr view "$number" --repo "$REPO" \
+                --json autoMergeRequest,state,mergeStateStatus \
+                --jq '[.autoMergeRequest.mergeMethod // "", .state, .mergeStateStatus] | @tsv'
+            ); then
+              echo "#$number: could not read pull request state" >&2
+              return 1
+            fi
+
+            if [ "$state" = "MERGED" ] || [ "$state" = "CLOSED" ]; then
+              echo "#$number is $state"
+              return 0
+            fi
+
+            # Required checks have passed (or nothing blocks the merge).
+            # Current gh merges these on --auto; older gh errors instead.
+            # Also covers auto-merge already enabled while the pull request
+            # stayed open.
+            case "$status" in
+              CLEAN|UNSTABLE|HAS_HOOKS)
+                echo "#$number is $status; merging now"
+                if output=$(gh pr merge "$number" --repo "$REPO" --squash 2>&1); then
+                  printf '%s\n' "$output"
+                  return 0
+                fi
+                printf '%s\n' "$output" >&2
+                return 1
+                ;;
+            esac
+
+            if [ "$method" = "SQUASH" ]; then
+              echo "#$number already has auto-merge enabled ($status)"
+              return 0
+            fi
+
+            echo "#$number was not armed" >&2
+            return 1
+          }
+
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            arm "$PR_NUMBER" || echo "Could not arm #$PR_NUMBER" >&2
+            exit 0
+          fi
+
+          if ! prs=$(
+            gh pr list \
+              --repo "$REPO" \
+              --base main \
+              --state open \
+              --author "app/dependabot" \
+              --limit 100 \
+              --json number,isDraft,author \
+              --jq '.[] | select(.author.login == "dependabot[bot]" or .author.login == "app/dependabot") | "\(.number) \(.isDraft)"'
+          ); then
+            echo "Could not list Dependabot pull requests" >&2
+            exit 1
+          fi
+
+          if [ -z "$prs" ]; then
+            echo "No open Dependabot pull requests"
+            exit 0
+          fi
+
+          while IFS=' ' read -r number draft; do
+            [ -z "${number:-}" ] && continue
+            if [ "${draft:-}" = "true" ]; then
+              echo "Skipping draft #$number"
+              continue
+            fi
+            arm "$number" || echo "Could not arm #$number" >&2
+          done <<< "$prs"
